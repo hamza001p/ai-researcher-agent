@@ -253,7 +253,6 @@ def search_and_rank_research_plan(
     max_queries: int = 7,
     max_sources: int = 10,
 ) -> list[RankedResearchSource]:
-    
     """
     Run the complete research pipeline and return ranked sources.
     """
