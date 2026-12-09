@@ -2,6 +2,7 @@
 import pytest
 
 from app.schemas.research import ResearchPlan, ResearchType
+from app.schemas.content import RetrievedContent
 from app.schemas.source import (
     SearchResult,
     WebSearchResponse,
@@ -264,3 +265,227 @@ def test_unmatched_doi_does_not_remove_sources(monkeypatch):
         results[0].quality_assessment.requires_manual_review
         is True
     )
+
+
+def test_search_research_plan_retrieves_full_content(monkeypatch):
+    plan = create_research_plan()
+
+    def fake_search_web(query, max_results=3):
+        return WebSearchResponse(
+            query=query,
+            results=[
+                create_search_result(
+                    "https://example.com/research"
+                )
+            ],
+        )
+
+    retrieved_text = (
+        "Research methodology, research design, participants, "
+        "sample size, data collection, data analysis, findings, "
+        "results, limitations. " * 20
+    )
+
+    def fake_retrieve_content(url):
+        return RetrievedContent(
+            url=url,
+            content_type="html",
+            text=retrieved_text,
+            retrieval_status="success",
+        )
+
+    monkeypatch.setattr(
+        "app.services.research_search.search_web",
+        fake_search_web,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.retrieve_content",
+        fake_retrieve_content,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.evaluate_research_quality",
+        lambda research_source: None,
+    )
+
+    results = search_research_plan(
+        plan,
+        max_queries=1,
+    )
+
+    assert len(results) == 1
+    assert results[0].retrieved_content is not None
+    assert results[0].retrieved_content.retrieval_status == "success"
+    assert results[0].retrieved_content.text == retrieved_text.strip()
+
+
+def test_search_research_plan_handles_retrieval_failure(monkeypatch):
+    plan = create_research_plan()
+
+    def fake_search_web(query, max_results=3):
+        return WebSearchResponse(
+            query=query,
+            results=[
+                create_search_result(
+                    "https://example.com/research"
+                )
+            ],
+        )
+
+    def fake_retrieve_content(url):
+        return RetrievedContent.failed(
+            url=url,
+            error_message="Connection timeout.",
+        )
+
+    monkeypatch.setattr(
+        "app.services.research_search.search_web",
+        fake_search_web,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.retrieve_content",
+        fake_retrieve_content,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.evaluate_research_quality",
+        lambda research_source: None,
+    )
+
+    results = search_research_plan(
+        plan,
+        max_queries=1,
+    )
+
+    assert len(results) == 1
+    assert results[0].retrieved_content is not None
+    assert results[0].retrieved_content.retrieval_status == "failed"
+    assert results[0].retrieved_content.error_message == "Connection timeout."
+
+
+def test_search_research_plan_retrieves_only_unique_publications(
+    monkeypatch,
+):
+    plan = create_research_plan()
+
+    sources = [
+        create_search_result("https://publisher.com/paper"),
+        create_search_result(
+            "https://www.researchgate.net/publication/123"
+        ),
+    ]
+
+    def fake_search_web(query, max_results=3):
+        return WebSearchResponse(
+            query=query,
+            results=sources,
+        )
+
+    def fake_verify_source(source):
+        return create_verification(
+            doi="10.1234/shared-paper"
+        )
+
+    retrieved_urls = []
+
+    def fake_retrieve_content(url):
+        retrieved_urls.append(str(url))
+
+        return RetrievedContent(
+            url=url,
+            content_type="html",
+            text="Research content.",
+            retrieval_status="success",
+        )
+
+    monkeypatch.setattr(
+        "app.services.research_search.search_web",
+        fake_search_web,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.verify_source",
+        fake_verify_source,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.retrieve_content",
+        fake_retrieve_content,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.evaluate_research_quality",
+        lambda research_source: None,
+    )
+
+    results = search_research_plan(
+        plan,
+        max_queries=1,
+    )
+
+    assert len(results) == 1
+    assert len(retrieved_urls) == 1
+
+def test_search_research_plan_respects_max_sources(monkeypatch):
+    plan = create_research_plan()
+
+    sources = [
+        create_search_result(
+            f"https://example.com/paper-{index}"
+        )
+        for index in range(5)
+    ]
+
+    def fake_search_web(query, max_results=3):
+        return WebSearchResponse(
+            query=query,
+            results=sources,
+        )
+
+    retrieved_urls = []
+
+    def fake_retrieve_content(url):
+        retrieved_urls.append(url)
+
+        return RetrievedContent(
+            url=url,
+            content_type="html",
+            text="Research content.",
+            retrieval_status="success",
+        )
+
+    monkeypatch.setattr(
+        "app.services.research_search.search_web",
+        fake_search_web,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.retrieve_content",
+        fake_retrieve_content,
+    )
+
+    monkeypatch.setattr(
+        "app.services.research_search.evaluate_research_quality",
+        lambda research_source: None,
+    )
+
+    results = search_research_plan(
+        plan,
+        max_queries=1,
+        max_sources=2,
+    )
+
+    assert len(results) == 2
+    assert len(retrieved_urls) == 2
+
+
+def test_search_research_plan_rejects_invalid_max_sources():
+    plan = create_research_plan()
+
+    with pytest.raises(ValueError):
+        search_research_plan(
+            plan,
+            max_sources=0,
+        )

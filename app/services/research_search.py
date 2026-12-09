@@ -3,8 +3,11 @@ from urllib.parse import urlparse
 
 from app.schemas.research import ResearchPlan
 from app.schemas.source import ResearchSourceResult
-from app.services.research_quality_evaluator import evaluate_research_quality
 
+from app.services.content_retriever import retrieve_content
+from app.services.research_quality_evaluator import (
+    evaluate_research_quality,
+)
 from app.services.web_search import search_web
 from app.services.source_evaluator import evaluate_source
 from app.services.source_verifier import verify_source
@@ -23,7 +26,9 @@ def generate_search_queries(
 ) -> list[str]:
 
     if not 1 <= max_queries <= 10:
-        raise ValueError("max_queries must be between 1 and 10.")
+        raise ValueError(
+            "max_queries must be between 1 and 10."
+        )
 
     queries = [plan.topic.strip()]
 
@@ -153,11 +158,22 @@ def search_research_plan(
     plan: ResearchPlan,
     max_results_per_query: int = 3,
     max_queries: int = 7,
+    max_sources: int = 10,
 ) -> list[ResearchSourceResult]:
+    """
+    Search, verify, deduplicate, retrieve, and evaluate research sources.
+
+    max_sources limits the number of unique publications processed.
+    """
 
     if not 1 <= max_results_per_query <= 10:
         raise ValueError(
             "max_results_per_query must be between 1 and 10."
+        )
+
+    if not 1 <= max_sources <= 50:
+        raise ValueError(
+            "max_sources must be between 1 and 50."
         )
 
     queries = generate_search_queries(
@@ -177,20 +193,22 @@ def search_research_plan(
 
         for source in response.results:
 
-            normalized_url = str(source.url).rstrip("/").lower()
+            normalized_url = (
+                str(source.url).rstrip("/").lower()
+            )
 
             if normalized_url in seen_urls:
                 continue
 
             seen_urls.add(normalized_url)
 
-            # Step 1: Evaluate source relevance and credibility indicators.
+            # Step 1: Evaluate source relevance.
             evaluation = evaluate_source(source)
 
-            # Step 2: Verify publication metadata using Crossref.
+            # Step 2: Verify publication metadata.
             verification = verify_source(source)
 
-            # Step 3: Combine all source information.
+            # Step 3: Combine source information.
             research_source = ResearchSourceResult(
                 search_query=query,
                 source=source,
@@ -200,12 +218,21 @@ def search_research_plan(
 
             collected_sources.append(research_source)
 
-      # Step 4: Remove duplicate publications using verified DOI.
+    # Step 4: Remove duplicate publications using verified DOI.
     unique_publications = deduplicate_verified_publications(
         collected_sources
     )
 
-    # Step 5: Evaluate the quality of each unique publication.
+    # Step 5: Apply the source processing limit.
+    unique_publications = unique_publications[:max_sources]
+
+    # Step 6: Retrieve full content for unique publications.
+    for research_source in unique_publications:
+        research_source.retrieved_content = retrieve_content(
+            str(research_source.source.url)
+        )
+
+    # Step 7: Evaluate research quality using retrieved content.
     for research_source in unique_publications:
         quality_assessment = evaluate_research_quality(
             research_source
