@@ -5,12 +5,17 @@ from app.schemas.research import ResearchPlan
 from app.schemas.source import ResearchSourceResult
 
 from app.services.content_retriever import retrieve_content
+from app.services.source_ranker import rank_sources
 from app.services.research_quality_evaluator import (
     evaluate_research_quality,
 )
 from app.services.web_search import search_web
 from app.services.source_evaluator import evaluate_source
 from app.services.source_verifier import verify_source
+from app.schemas.source import (
+    ResearchSourceResult,
+    RankedResearchSource,
+)
 
 
 DISCOVERY_PLATFORMS = {
@@ -241,3 +246,23 @@ def search_research_plan(
         research_source.quality_assessment = quality_assessment
 
     return unique_publications
+
+def search_and_rank_research_plan(
+    plan: ResearchPlan,
+    max_results_per_query: int = 3,
+    max_queries: int = 7,
+    max_sources: int = 10,
+) -> list[RankedResearchSource]:
+    
+    """
+    Run the complete research pipeline and return ranked sources.
+    """
+
+    research_sources = search_research_plan(
+        plan=plan,
+        max_results_per_query=max_results_per_query,
+        max_queries=max_queries,
+        max_sources=max_sources,
+    )
+
+    return rank_sources(research_sources)

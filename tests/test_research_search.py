@@ -7,11 +7,14 @@ from app.schemas.source import (
     SearchResult,
     WebSearchResponse,
     SourceVerification,
+    SourceEvaluation,
+    ResearchSourceResult,
 )
 
 from app.services.research_search import (
     generate_search_queries,
     search_research_plan,
+    search_and_rank_research_plan,
 )
 
 
@@ -489,3 +492,55 @@ def test_search_research_plan_rejects_invalid_max_sources():
             plan,
             max_sources=0,
         )
+
+def test_search_and_rank_research_plan_returns_ranked_sources(
+    monkeypatch,
+):
+    plan = create_research_plan()
+
+    def fake_search_research_plan(**kwargs):
+        sources = []
+
+        for score in [0.30, 0.90]:
+            source = create_search_result(
+                f"https://example.com/paper-{score}",
+                score=score,
+            )
+
+            sources.append(
+                ResearchSourceResult(
+                    search_query="AI healthcare",
+                    source=source,
+                    evaluation=SourceEvaluation(
+                        title=source.title,
+                        domain="example.com",
+                        relevance_level="high",
+                        source_category="general_web",
+                        credibility_indicators=[],
+                        verification_status="not_verified",
+                        requires_manual_verification=True,
+                    ),
+                    verification=SourceVerification(
+                        verification_status="not_found",
+                        verification_method="crossref",
+                        verification_note="No metadata match.",
+                    ),
+                )
+            )
+
+        return sources
+
+    monkeypatch.setattr(
+        "app.services.research_search.search_research_plan",
+        fake_search_research_plan,
+    )
+
+    results = search_and_rank_research_plan(plan)
+
+    assert len(results) == 2
+
+    assert results[0].ranking_score > results[1].ranking_score
+
+    assert results[0].research_source.source.score == 0.90
+
+    assert results[0].requires_manual_review is True
