@@ -33,7 +33,11 @@ class SourceEvaluation(BaseModel):
     title: str
     domain: str
     relevance_level: str
-    source_category: str
+    source_category: Literal[
+        "academic_or_official_candidate",
+        "research_candidate",
+        "general_web",
+    ]
     credibility_indicators: list[str]
     verification_status: str
     requires_manual_verification: bool

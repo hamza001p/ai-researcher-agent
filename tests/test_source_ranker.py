@@ -1,4 +1,5 @@
-
+import pytest
+from pydantic import ValidationError
 from app.schemas.source import (
     SearchResult,
     SourceEvaluation,
@@ -7,6 +8,7 @@ from app.schemas.source import (
 )
 
 from app.schemas.research_quality import ResearchQualityAssessment
+
 
 from app.services.source_ranker import (
     calculate_ranking_score,
@@ -207,3 +209,49 @@ def test_missing_quality_assessment_requires_manual_review():
 
     assert results[0].ranking_breakdown["research_quality"] == 0
     assert results[0].requires_manual_review is True
+def test_maximum_ranking_score_is_100():
+    research_source = create_research_source(
+        score=1.0,
+        verification_status="metadata_matched",
+        source_category="academic_or_official_candidate",
+        quality="strong",
+    )
+
+    score, breakdown = calculate_ranking_score(research_source)
+
+    assert score == 100.0
+    assert sum(breakdown.values()) == 100.0
+
+
+def test_minimum_valid_ranking_score_is_3():
+    research_source = create_research_source(
+        score=0.0,
+        verification_status="not_found",
+        source_category="general_web",
+    )
+
+    research_source.quality_assessment = ResearchQualityAssessment(
+        methodology_quality="insufficient_evidence",
+        evidence_quality="insufficient_evidence",
+        research_design="insufficient_evidence",
+        limitations_assessment="Insufficient information.",
+        overall_quality="insufficient_evidence",
+        confidence_level="not_assessed",
+        assessment_status="insufficient_evidence",
+        assessment_reason="Insufficient research content.",
+        requires_manual_review=True,
+    )
+
+    score, breakdown = calculate_ranking_score(research_source)
+
+    assert score == 3.0
+    assert breakdown["relevance"] == 0
+    assert breakdown["publication_metadata_match"] == 0
+    assert breakdown["source_category"] == 3
+    assert breakdown["research_quality"] == 0
+
+def test_invalid_source_category_is_rejected():
+    with pytest.raises(ValidationError):
+        create_research_source(
+            source_category="unknown_category",
+        )
