@@ -6,6 +6,7 @@ from app.schemas.source import (
     ResearchSourceResult,
 )
 from app.schemas.content import RetrievedContent
+from app.schemas.research_quality import ResearchQualityAssessment
 
 from app.services.research_quality_evaluator import (
     has_sufficient_research_content,
@@ -116,7 +117,23 @@ def test_successful_retrieval_uses_retrieved_content(monkeypatch):
 
         def invoke(self, inputs):
             captured.update(inputs)
-            return "assessment"
+
+            return ResearchQualityAssessment(
+                methodology_quality="strong",
+                evidence_quality="strong",
+                research_design="moderate",
+                limitations_assessment=(
+                    "The research limitations are clearly discussed."
+                ),
+                overall_quality="strong",
+                confidence_level="high",
+                assessment_status="completed",
+                assessment_reason=(
+                    "The retrieved content provides sufficient "
+                    "research information."
+                ),
+                requires_manual_review=False,
+            )
 
     class FakePrompt:
         def __or__(self, llm):
@@ -146,7 +163,8 @@ def test_successful_retrieval_uses_retrieved_content(monkeypatch):
     assert captured["content"] == retrieved_text.strip()
     assert captured["content"] != research_source.source.content
     assert captured["title"] == research_source.source.title
-    assert result == "assessment"
+    assert result.assessment_status == "completed"
+    assert result.requires_manual_review is True
 
 
 def test_failed_retrieval_does_not_call_llm(monkeypatch):

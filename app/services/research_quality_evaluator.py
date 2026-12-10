@@ -216,4 +216,7 @@ def evaluate_research_quality(
         }
     )
 
-    return assessment
+    # AI-generated assessments must always require human review.
+    return assessment.model_copy(
+        update={"requires_manual_review": True}
+    )
