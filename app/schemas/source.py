@@ -1,9 +1,9 @@
 
 from typing import Literal
-from app.schemas.content import RetrievedContent
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
+from app.schemas.content import RetrievedContent
 from app.schemas.research_quality import ResearchQualityAssessment
 
 
@@ -43,6 +43,19 @@ class SourceEvaluation(BaseModel):
     requires_manual_verification: bool
 
 
+class PublicationAuthor(BaseModel):
+    """Stores an author's bibliographic name."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    given_name: str | None = None
+    family_name: str | None = None
+    literal_name: str | None = None
+
+
 class SourceVerification(BaseModel):
     """Stores publication metadata verification results."""
 
@@ -55,6 +68,10 @@ class SourceVerification(BaseModel):
     publication_name: str | None = None
     publisher: str | None = None
     publication_year: int | None = None
+    authors: list[PublicationAuthor] = Field(default_factory=list)
+    volume: str | None = None
+    issue: str | None = None
+    page: str | None = None
     title_match_score: float | None = Field(
         default=None,
         ge=0,
