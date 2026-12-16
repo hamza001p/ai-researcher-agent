@@ -1,0 +1,109 @@
+
+from datetime import datetime, timezone
+from uuid import uuid4
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.api.main import app
+from app.database.models import ResearchRun
+
+
+client = TestClient(app)
+
+
+def create_mock_research_run():
+    """Create a valid research run for API tests."""
+
+    return ResearchRun(
+        id=uuid4(),
+        topic="AI in Healthcare",
+        result={
+            "synthesis": {
+                "main_answer": "Insufficient evidence was retrieved.",
+                "key_findings": [],
+                "evidence_conflicts": [],
+                "limitations": ["Insufficient evidence."],
+                "unanswered_questions": ["AI in Healthcare"],
+                "overall_confidence": "low",
+                "insufficient_evidence": True,
+            },
+            "evidence_mappings": [],
+        },
+        created_at=datetime.now(timezone.utc),
+    )
+
+
+def test_health_endpoint():
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "healthy"
+
+
+@patch("app.api.routes.research.create_research_run")
+def test_start_research_success(mock_create):
+    research_run = create_mock_research_run()
+    mock_create.return_value = research_run
+
+    response = client.post(
+        "/research",
+        json={"topic": "AI in Healthcare"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["topic"] == "AI in Healthcare"
+    assert response.json()["id"] == str(research_run.id)
+
+
+@patch("app.api.routes.research.create_research_run")
+def test_start_research_value_error(mock_create):
+    mock_create.side_effect = ValueError("Research topic cannot be empty.")
+
+    response = client.post(
+        "/research",
+        json={"topic": ""},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Research topic cannot be empty."
+
+
+@patch("app.api.routes.research.create_research_run")
+def test_start_research_unexpected_error(mock_create):
+    mock_create.side_effect = RuntimeError("Unexpected failure")
+
+    response = client.post(
+        "/research",
+        json={"topic": "AI in Healthcare"},
+    )
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Research execution failed."
+
+
+@patch("app.api.routes.research.SessionLocal")
+def test_get_research_success(mock_session_local):
+    research_run = create_mock_research_run()
+
+    mock_session = MagicMock()
+    mock_session.scalar.return_value = research_run
+    mock_session_local.return_value.__enter__.return_value = mock_session
+
+    response = client.get(f"/research/{research_run.id}")
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(research_run.id)
+    assert response.json()["topic"] == "AI in Healthcare"
+
+
+@patch("app.api.routes.research.SessionLocal")
+def test_get_research_not_found(mock_session_local):
+    mock_session = MagicMock()
+    mock_session.scalar.return_value = None
+    mock_session_local.return_value.__enter__.return_value = mock_session
+
+    response = client.get(f"/research/{uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Research run not found."
