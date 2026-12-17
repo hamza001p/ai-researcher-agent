@@ -11,6 +11,7 @@ from app.schemas.research_quality import ResearchQualityAssessment
 from app.services.research_quality_evaluator import (
     has_sufficient_research_content,
     evaluate_research_quality,
+    get_content_for_assessment,
 )
 
 
@@ -224,3 +225,37 @@ def test_insufficient_retrieved_content_does_not_fallback_to_snippet(
     assert result.assessment_status == "insufficient_evidence"
     assert result.overall_quality == "insufficient_evidence"
     assert result.requires_manual_review is True
+
+def test_exact_minimum_content_length_passes():
+    content = "methodology research design participants "
+    content += "x" * (1200 - len(content))
+
+    assert len(content) == 1200
+    assert has_sufficient_research_content(content) is True
+
+
+def test_content_below_minimum_length_fails():
+    content = "methodology research design participants"
+    content += " " * (1199 - len(content))
+
+    assert len(content) == 1199
+    assert has_sufficient_research_content(content) is False
+
+
+def test_two_research_indicators_are_insufficient():
+    content = "methodology research design "
+    content += "x" * (1200 - len(content))
+
+    assert len(content) == 1200
+    assert has_sufficient_research_content(content) is False
+
+
+def test_original_content_is_used_when_retrieval_not_attempted():
+    research_source = create_research_source(
+        "Original source content."
+    )
+
+    content, error = get_content_for_assessment(research_source)
+
+    assert content == "Original source content."
+    assert error is None

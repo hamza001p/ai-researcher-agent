@@ -135,3 +135,61 @@ def test_get_research_database_error(mock_session_local):
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Research retrieval failed."
+
+
+@patch("app.services.research_api_service.SessionLocal")
+@patch("app.services.research_api_service.build_research_graph")
+def test_start_research_end_to_end(
+    mock_build_graph,
+    mock_session_local,
+):
+    """Test API, research service, graph execution and persistence together."""
+
+    # Mock the graph's final research result.
+    research_result = MagicMock()
+    research_result.model_dump.return_value = create_mock_research_run().result
+
+    mock_graph = MagicMock()
+    mock_graph.invoke.return_value = {
+        "research_result": research_result,
+    }
+    mock_build_graph.return_value = mock_graph
+
+    # Mock the database session.
+    mock_session = MagicMock()
+    mock_session_local.return_value.__enter__.return_value = mock_session
+
+    research_id = uuid4()
+
+    def refresh_research_run(research_run):
+        research_run.id = research_id
+        research_run.created_at = datetime.now(timezone.utc)
+
+    mock_session.refresh.side_effect = refresh_research_run
+
+    # Execute the actual API endpoint.
+    response = client.post(
+        "/research",
+        json={"topic": "AI in Healthcare"},
+    )
+
+    # Verify the API response.
+    assert response.status_code == 201
+    assert response.json()["id"] == str(research_id)
+    assert response.json()["topic"] == "AI in Healthcare"
+    assert response.json()["result"]["synthesis"]["overall_confidence"] == "low"
+
+    # Verify graph execution.
+    mock_build_graph.assert_called_once()
+    mock_graph.invoke.assert_called_once_with(
+        {"research_topic": "AI in Healthcare"}
+    )
+
+    # Verify database persistence.
+    mock_session.add.assert_called_once()
+    mock_session.commit.assert_called_once()
+    mock_session.refresh.assert_called_once()
+
+    saved_run = mock_session.add.call_args.args[0]
+    assert saved_run.topic == "AI in Healthcare"
+    assert saved_run.result == create_mock_research_run().result

@@ -1,4 +1,9 @@
 
+from contextlib import ExitStack
+from unittest.mock import patch
+
+import pytest
+
 from app.services.research_graph import build_research_graph
 
 
@@ -24,52 +29,22 @@ def test_research_graph_contains_all_nodes():
 
     assert expected_nodes.issubset(actual_nodes)
 
-from unittest.mock import patch
 
-
-def test_research_graph_executes_complete_workflow():
-    execution_order = []
-    expected_result = object()
-
-    def mock_planning(state):
-        execution_order.append("planning")
-        return {"research_plan": object()}
-
-    def mock_discovery(state):
-        execution_order.append("discovery")
-        return {"ranked_sources": []}
-
-    def mock_storage(state):
-        execution_order.append("storage")
-        return {}
-
-    def mock_retrieval(state):
-        execution_order.append("retrieval")
-        return {"retrieved_chunks": []}
-
-    def mock_synthesis(state):
-        execution_order.append("synthesis")
-        return {"research_synthesis": object()}
-
-    def mock_citations(state):
-        execution_order.append("citations")
-        return {"research_result": expected_result}
-
-    with (
-        patch("app.services.research_graph.planning_node", mock_planning),
-        patch("app.services.research_graph.discovery_node", mock_discovery),
-        patch("app.services.research_graph.storage_node", mock_storage),
-        patch("app.services.research_graph.retrieval_node", mock_retrieval),
-        patch("app.services.research_graph.synthesis_node", mock_synthesis),
-        patch("app.services.research_graph.citation_node", mock_citations),
-    ):
-        graph = build_research_graph()
-
-        result = graph.invoke({
-            "research_topic": "AI in Healthcare"
-        })
-
-    assert execution_order == [
+@pytest.mark.parametrize(
+    "failed_node",
+    [
+        "planning",
+        "discovery",
+        "storage",
+        "retrieval",
+        "synthesis",
+        "citations",
+    ],
+)
+def test_research_graph_propagates_node_failure_and_stops_execution(
+    failed_node,
+):
+    node_names = [
         "planning",
         "discovery",
         "storage",
@@ -78,4 +53,49 @@ def test_research_graph_executes_complete_workflow():
         "citations",
     ]
 
-    assert result["research_result"] is expected_result
+    node_functions = {
+        "planning": "planning_node",
+        "discovery": "discovery_node",
+        "storage": "storage_node",
+        "retrieval": "retrieval_node",
+        "synthesis": "synthesis_node",
+        "citations": "citation_node",
+    }
+
+    execution_order = []
+
+    def create_mock_node(node_name):
+        def mock_node(state):
+            execution_order.append(node_name)
+
+            if node_name == failed_node:
+                raise RuntimeError(
+                    f"{node_name} node failed"
+                )
+
+            return {}
+
+        return mock_node
+
+    with ExitStack() as stack:
+        for node_name, function_name in node_functions.items():
+            stack.enter_context(
+                patch(
+                    f"app.services.research_graph.{function_name}",
+                    side_effect=create_mock_node(node_name),
+                )
+            )
+
+        graph = build_research_graph()
+
+        with pytest.raises(
+            RuntimeError,
+            match=f"{failed_node} node failed",
+        ):
+            graph.invoke({
+                "research_topic": "AI in Healthcare"
+            })
+
+    failed_index = node_names.index(failed_node)
+
+    assert execution_order == node_names[:failed_index + 1]

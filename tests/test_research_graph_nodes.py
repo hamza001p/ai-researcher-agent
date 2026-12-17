@@ -5,6 +5,14 @@ import pytest
 from app.schemas.research_graph_state import ResearchGraphState
 from app.schemas.research import ResearchPlan
 from app.services.research_graph_nodes import planning_node
+from app.schemas.source import (
+    SearchResult,
+    SourceEvaluation,
+    SourceVerification,
+    ResearchSourceResult,
+    RankedResearchSource,
+)
+from langchain_core.documents import Document
 
 
 def test_planning_node_generates_research_plan():
@@ -306,3 +314,148 @@ def test_citation_node_rejects_missing_synthesis():
         citation_node({})
 
     mock_mapper.assert_not_called()
+
+def create_ranked_source():
+    research_source = ResearchSourceResult(
+        search_query="AI in Healthcare",
+        source=SearchResult(
+            title="AI Healthcare Research",
+            url="https://example.com/research",
+            content="Research content.",
+            score=0.9,
+        ),
+        evaluation=SourceEvaluation(
+            title="AI Healthcare Research",
+            domain="example.com",
+            relevance_level="high",
+            source_category="research_candidate",
+            credibility_indicators=[],
+            verification_status="not_verified",
+            requires_manual_verification=True,
+        ),
+        verification=SourceVerification(
+            verification_status="not_found",
+            verification_method="crossref",
+            verification_note="No matching metadata found.",
+        ),
+    )
+
+    return RankedResearchSource(
+        research_source=research_source,
+        ranking_score=85,
+        ranking_label="high_priority",
+        ranking_breakdown={"relevance": 30.0},
+        requires_manual_review=True,
+    )
+
+
+def test_storage_node_chunks_and_stores_ranked_sources():
+    from app.services.research_graph_nodes import storage_node
+
+    ranked_sources = [create_ranked_source(), create_ranked_source()]
+    chunks = [Document(page_content="chunk 1"), Document(page_content="chunk 2")]
+
+    with (
+        patch(
+            "app.services.research_graph_nodes.chunk_research_source",
+            side_effect=[[chunks[0]], [chunks[1]]],
+        ) as mock_chunker,
+        patch(
+            "app.services.research_graph_nodes.add_chunks_to_vector_store"
+        ) as mock_store,
+    ):
+        result = storage_node({"ranked_sources": ranked_sources})
+
+    assert result == {}
+    assert mock_chunker.call_count == 2
+    mock_store.assert_called_once_with(chunks)
+
+
+def test_storage_node_skips_vector_store_when_no_chunks():
+    from app.services.research_graph_nodes import storage_node
+
+    with (
+        patch(
+            "app.services.research_graph_nodes.chunk_research_source",
+            return_value=[],
+        ),
+        patch(
+            "app.services.research_graph_nodes.add_chunks_to_vector_store"
+        ) as mock_store,
+    ):
+        result = storage_node({
+            "ranked_sources": [create_ranked_source()]
+        })
+
+    assert result == {}
+    mock_store.assert_not_called()
+
+
+def test_storage_node_rejects_missing_ranked_sources():
+    from app.services.research_graph_nodes import storage_node
+
+    with (
+        patch(
+            "app.services.research_graph_nodes.chunk_research_source"
+        ) as mock_chunker,
+        pytest.raises(ValueError, match="Ranked sources are required"),
+    ):
+        storage_node({})
+
+    mock_chunker.assert_not_called()
+
+
+def test_retrieval_node_returns_retrieved_chunks():
+    from app.services.research_graph_nodes import retrieval_node
+
+    expected_chunks = [
+        (Document(page_content="Research evidence"), 0.95)
+    ]
+
+    with patch(
+        "app.services.research_graph_nodes.retrieve_and_rerank_chunks",
+        return_value=expected_chunks,
+    ) as mock_retriever:
+        result = retrieval_node({
+            "research_topic": "AI in Healthcare"
+        })
+
+    mock_retriever.assert_called_once_with(
+        query="AI in Healthcare"
+    )
+    assert result == {"retrieved_chunks": expected_chunks}
+
+
+def test_retrieval_node_handles_empty_results():
+    from app.services.research_graph_nodes import retrieval_node
+
+    with patch(
+        "app.services.research_graph_nodes.retrieve_and_rerank_chunks",
+        return_value=[],
+    ) as mock_retriever:
+        result = retrieval_node({
+            "research_topic": "AI in Healthcare"
+        })
+
+    mock_retriever.assert_called_once_with(
+        query="AI in Healthcare"
+    )
+    assert result == {"retrieved_chunks": []}
+
+
+@pytest.mark.parametrize("topic", ["", "   ", None])
+def test_retrieval_node_rejects_empty_topic(topic):
+    from app.services.research_graph_nodes import retrieval_node
+
+    with (
+        patch(
+            "app.services.research_graph_nodes.retrieve_and_rerank_chunks"
+        ) as mock_retriever,
+        pytest.raises(
+            ValueError,
+            match="Research topic cannot be empty",
+        ),
+    ):
+        retrieval_node({"research_topic": topic})
+
+    mock_retriever.assert_not_called()

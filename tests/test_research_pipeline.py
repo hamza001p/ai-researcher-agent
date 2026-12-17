@@ -373,3 +373,81 @@ def test_research_and_synthesize_with_sources_handles_no_evidence():
 
     assert result.synthesis.insufficient_evidence is True
     assert result.evidence_mappings == []
+
+
+def test_pipeline_propagates_retrieval_failure():
+    with (
+        patch(
+            "app.services.research_pipeline.retrieve_relevant_chunks",
+            side_effect=RuntimeError("Retrieval failed"),
+        ),
+        patch(
+            "app.services.research_pipeline.rerank_research_chunks"
+        ) as mock_rerank,
+    ):
+        with pytest.raises(RuntimeError, match="Retrieval failed"):
+            retrieve_and_rerank_chunks(query="AI healthcare")
+
+    mock_rerank.assert_not_called()
+
+
+def test_pipeline_propagates_reranking_failure():
+    with (
+        patch(
+            "app.services.research_pipeline.retrieve_relevant_chunks",
+            return_value=make_retrieved_chunks(),
+        ),
+        patch(
+            "app.services.research_pipeline.rerank_research_chunks",
+            side_effect=RuntimeError("Reranking failed"),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="Reranking failed"):
+            retrieve_and_rerank_chunks(query="AI healthcare")
+
+
+def test_research_and_synthesize_propagates_synthesis_failure():
+    with (
+        patch(
+            "app.services.research_pipeline.retrieve_and_rerank_chunks",
+            return_value=make_retrieved_chunks(),
+        ),
+        patch(
+            "app.services.research_pipeline.synthesize_research",
+            side_effect=RuntimeError("Synthesis failed"),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="Synthesis failed"):
+            research_and_synthesize(query="AI healthcare")
+
+
+def test_research_and_synthesize_with_sources_propagates_mapping_failure():
+    with (
+        patch(
+            "app.services.research_pipeline.retrieve_and_rerank_chunks",
+            return_value=make_retrieved_chunks(),
+        ),
+        patch(
+            "app.services.research_pipeline.synthesize_research",
+            return_value=ResearchSynthesis(
+                main_answer="Research answer.",
+                key_findings=[],
+                evidence_conflicts=[],
+                limitations=[],
+                unanswered_questions=[],
+                overall_confidence="medium",
+                insufficient_evidence=False,
+            ),
+        ),
+        patch(
+            "app.services.research_pipeline.map_evidence_to_sources",
+            side_effect=RuntimeError("Evidence mapping failed"),
+        ),
+    ):
+        with pytest.raises(
+            RuntimeError,
+            match="Evidence mapping failed",
+        ):
+            research_and_synthesize_with_sources(
+                query="AI healthcare"
+            )
