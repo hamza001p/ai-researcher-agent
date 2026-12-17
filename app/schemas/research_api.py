@@ -2,7 +2,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.research_result import ResearchResult
 
@@ -12,9 +12,12 @@ class ResearchRequest(BaseModel):
 
     model_config = ConfigDict(
         extra="forbid",
+        str_strip_whitespace=True,
     )
 
-    topic: str
+    topic: str = Field(
+        min_length=1,
+    )
 
 
 class ResearchResponse(BaseModel):

@@ -18,6 +18,7 @@ router = APIRouter(
 )
 
 
+
 @router.post(
     "",
     response_model=ResearchResponse,
@@ -29,18 +30,13 @@ def start_research(request: ResearchRequest):
     try:
         return create_research_run(request.topic)
 
-    except ValueError as error:
-        raise HTTPException(
-            status_code=400,
-            detail=str(error),
-        ) from error
-
     except Exception:
         logger.exception("Research execution failed.")
         raise HTTPException(
             status_code=500,
             detail="Research execution failed.",
         )
+
 
 
 @router.get(
@@ -50,17 +46,28 @@ def start_research(request: ResearchRequest):
 def get_research(research_id: UUID):
     """Retrieve a saved research result."""
 
-    with SessionLocal() as session:
-        statement = select(ResearchRun).where(
-            ResearchRun.id == research_id
-        )
-
-        research_run = session.scalar(statement)
-
-        if research_run is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Research run not found.",
+    try:
+        with SessionLocal() as session:
+            statement = select(ResearchRun).where(
+                ResearchRun.id == research_id
             )
 
-        return research_run
+            research_run = session.scalar(statement)
+
+            if research_run is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Research run not found.",
+                )
+
+            return research_run
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        logger.exception("Research retrieval failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Research retrieval failed.",
+        )

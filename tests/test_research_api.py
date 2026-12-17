@@ -58,15 +58,15 @@ def test_start_research_success(mock_create):
 
 @patch("app.api.routes.research.create_research_run")
 def test_start_research_value_error(mock_create):
-    mock_create.side_effect = ValueError("Research topic cannot be empty.")
+    mock_create.side_effect = ValueError("Internal graph failure")
 
     response = client.post(
         "/research",
-        json={"topic": ""},
+        json={"topic": "AI in Healthcare"},
     )
 
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Research topic cannot be empty."
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Research execution failed."
 
 
 @patch("app.api.routes.research.create_research_run")
@@ -107,3 +107,31 @@ def test_get_research_not_found(mock_session_local):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Research run not found."
+
+def test_start_research_rejects_empty_topic():
+    response = client.post(
+        "/research",
+        json={"topic": ""},
+    )
+
+    assert response.status_code == 422
+
+
+def test_start_research_rejects_whitespace_topic():
+    response = client.post(
+        "/research",
+        json={"topic": "   "},
+    )
+
+    assert response.status_code == 422
+@patch("app.api.routes.research.SessionLocal")
+def test_get_research_database_error(mock_session_local):
+    mock_session = MagicMock()
+    mock_session.scalar.side_effect = RuntimeError("Database unavailable")
+
+    mock_session_local.return_value.__enter__.return_value = mock_session
+
+    response = client.get(f"/research/{uuid4()}")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Research retrieval failed."
